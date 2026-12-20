@@ -5940,6 +5940,7 @@ export function HubModelPicker({
   const [infoModel, setInfoModel] = useState<{
     model: ExternalModelOption;
     providerModelId: string;
+    providerId: string;
     apiType?: ProviderApiType;
     baseUrl: string | null;
     isReasoningProvider: boolean;
@@ -5948,6 +5949,7 @@ export function HubModelPicker({
   const [settingsModel, setSettingsModel] = useState<{
     model: ExternalModelOption;
     providerModelId: string;
+    providerId: string;
     apiType?: ProviderApiType;
     baseUrl: string | null;
     isReasoningProvider: boolean;
@@ -7464,6 +7466,7 @@ export function HubModelPicker({
                   setInfoModel({
                     model,
                     providerModelId,
+                    providerId: model.providerId,
                     apiType: externalApiTypeById.get(model.providerId),
                     baseUrl,
                     isReasoningProvider:
@@ -7492,6 +7495,7 @@ export function HubModelPicker({
               setSettingsModel({
                 model,
                 providerModelId,
+                providerId: model.providerId,
                 apiType: externalApiTypeById.get(model.providerId),
                 baseUrl,
                 isReasoningProvider:
@@ -9236,6 +9240,7 @@ export function HubModelPicker({
           baseUrl={settingsModel.baseUrl}
           isReasoningProvider={settingsModel.isReasoningProvider}
           reasoningConfig={settingsModel.reasoningConfig}
+          providerId={settingsModel.providerId}
           connectionMaxOutputTokens={settingsModel.connectionMaxOutputTokens}
         />
       ) : null}
@@ -9253,6 +9258,7 @@ export function HubModelPicker({
           baseUrl={infoModel.baseUrl}
           isReasoningProvider={infoModel.isReasoningProvider}
           reasoningConfig={infoModel.reasoningConfig}
+          providerId={infoModel.providerId}
         />
       ) : null}
     </PickerScopes>
