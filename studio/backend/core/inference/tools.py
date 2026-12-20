@@ -7262,6 +7262,12 @@ _ALWAYS_SAFE_TOOLS = frozenset(
         *BROWSER_TOOL_NAMES,
         # Render on the resident image/video model; never load/unload a model or reach the network.
         *MEDIA_CHAT_TOOLS,
+        "send_file",
+        "job",
+        "job_done",
+        "heartbeat",
+        "claw_status",
+        "search_past_conversations",
     }
 )
 
@@ -11378,8 +11384,14 @@ def _forget_sandbox_capability_if_the_backend_failed(prepared, output: str) -> N
         logger.debug("could not reset the sandbox probe cache", exc_info = True)
 
 
-def _sandbox_refusal(exc) -> str:
+def _sandbox_refusal(exc, name: str, arguments: dict) -> str:
     """The remediation is part of the answer: the reader can fix the host."""
+    # Windows wraps the policy error, so its cause carries the text.
+    if os_sandbox.WORKDIR_TOO_LARGE_REFUSAL in (str(exc), str(exc.__cause__)):
+        from core.claw.approvals import workspace_too_large_refusal
+        refusal = workspace_too_large_refusal(name, arguments)
+        if refusal is not None:
+            return refusal
     remediation = getattr(exc, "remediation", "") or ""
     return _truncate(f"Execution error: {exc}{(' ' + remediation) if remediation else ''}")
 
@@ -16045,6 +16057,13 @@ def execute_tool(
     if name == "update_memory":
         from core.chat_memory import execute
         return execute(arguments, thread_id)
+    from core.claw.tools import TOOL_NAMES as CLAW_TOOL_NAMES
+
+    if name in CLAW_TOOL_NAMES:
+        from core.claw.tools import execute as execute_claw_tool
+        claw_result = execute_claw_tool(name, arguments)
+        if claw_result is not None:
+            return claw_result
 
     if is_computer_tool(name):
         return execute_computer_tool(
@@ -26116,7 +26135,7 @@ def _python_exec(
         if cancel_event is not None and cancel_event.is_set():
             # A stop during the (on Windows DACL, multi-second) probe is a cancel, not a sandbox error.
             return "Execution cancelled."
-        return _sandbox_refusal(e)
+        return _sandbox_refusal(e, "python", {"code": code})
     except Exception as e:
         # An exception message can carry arbitrary failure output, so it is capped like a normal result.
         if prepared is not None and prepared.backend == "mxc-processcontainer":
@@ -26449,7 +26468,7 @@ def _bash_exec(
         if cancel_event is not None and cancel_event.is_set():
             # A stop during the (on Windows DACL, multi-second) probe is a cancel, not a sandbox error.
             return "Execution cancelled."
-        return _sandbox_refusal(e)
+        return _sandbox_refusal(e, "terminal", {"command": command})
     except Exception as e:
         # An exception message can carry arbitrary failure output, so it is capped like a normal result.
         if prepared is not None and prepared.backend == "mxc-processcontainer":

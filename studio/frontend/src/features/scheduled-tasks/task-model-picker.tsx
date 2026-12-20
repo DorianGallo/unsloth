@@ -86,6 +86,7 @@ export function TaskModelPicker({
   value: string | null;
   onChange: (model: string | null) => void;
   disabled?: boolean;
+  /** What the chip says while no model is chosen. */
   placeholder?: string;
   align?: "start" | "end";
 }): ReactElement {
