@@ -3201,6 +3201,7 @@ export const it = {
         detailedView: "Vista dettagliata",
         detailedViewDescription:
           "Mostra carico, temperatura e consumo di ogni GPU nella finestra mobile.",
+        cpuLoad: "Carico CPU",
         gpuLoad: "Carico GPU",
         temperature: "Temperatura",
         power: "Consumo",

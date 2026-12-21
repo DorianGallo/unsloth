@@ -62,6 +62,9 @@ function temperatureTone(celsius: number | null): string | undefined {
 
 export function sensorWidgets({
   energy: energyTotals,
+  cpuWh,
+  powerLabel,
+  temperatureLabel,
   devices,
   unified,
   counters,
@@ -69,6 +72,9 @@ export function sensorWidgets({
   windowMs,
   temperatureUnit,
 }: {
+  cpuWh: number | null;
+  powerLabel: string;
+  temperatureLabel: string;
   energy: Readonly<Record<string, number>>;
   devices: readonly GpuDevice[];
   unified: boolean;
@@ -79,17 +85,17 @@ export function sensorWidgets({
 }): MonitorWidget[] {
   const cards: MonitorWidget[] = [];
   const many = devices.length > 1;
-  const cpuTemp = counters?.cpu.temperature_c ?? null;
+  const cpuTemp = samples.at(-1)?.cpuTempC ?? null;
   if (cpuTemp != null || samples.some((sample) => sample.cpuTempC != null)) {
     cards.push({
       id: "cpu-temp",
-      title: "CPU temperature",
+      title: temperatureLabel,
       span: 1,
       element: (
         <MetricCard
           testId="monitor-cpu-temperature"
           icon={TemperatureIcon}
-          title="CPU temperature"
+          title={temperatureLabel}
           value={
             cpuTemp == null
               ? "–"
@@ -103,7 +109,7 @@ export function sensorWidgets({
           }
           chart={
             <CardChart
-              label="CPU temperature over time"
+              label={temperatureLabel}
               samples={samples}
               windowMs={windowMs}
               max={100}
@@ -111,12 +117,43 @@ export function sensorWidgets({
                 {
                   label: "CPU",
                   color: COLORS.tertiary,
+                  sensor: "cpuTempC",
                   values: samples.map((sample) => sample.cpuTempC),
                 },
               ]}
               formatValue={(value) =>
                 value == null ? "–" : formatTemperature(value, temperatureUnit)
               }
+            />
+          }
+        />
+      ),
+    });
+  }
+  const cpuWatts = samples.map((sample) => sample.cpuPowerW ?? null);
+  if (cpuWatts.some((value) => value != null)) {
+    const draw = cpuWatts.at(-1);
+    const peak = Math.max(0, cpuWatts.reduce<number>((max, value) => Math.max(max, value ?? 0), 0));
+    cards.push({
+      id: "cpu-power",
+      title: powerLabel,
+      span: 1,
+      element: (
+        <MetricCard
+          testId="monitor-cpu-power"
+          icon={ZapIcon}
+          title={powerLabel}
+          badge={cpuWh == null ? undefined : `${cpuWh.toFixed(cpuWh < 1 ? 2 : 1)} Wh`}
+          value={draw == null ? "–" : String(Math.round(draw))}
+          unit="W"
+          chart={
+            <CardChart
+              label={powerLabel}
+              samples={samples}
+              windowMs={windowMs}
+              max={Math.max(10, Math.ceil(peak))}
+              series={[{ label: powerLabel, color: COLORS.tertiary, sensor: "cpuPowerW", values: cpuWatts }]}
+              formatValue={(value) => value == null ? "–" : `${Math.round(value)} W`}
             />
           }
         />
@@ -159,7 +196,7 @@ export function sensorWidgets({
                 windowMs={windowMs}
                 max={100}
                 series={[
-                  { label: "Temperature", color: COLORS.warm, values: temps },
+                  { label: "Temperature", color: COLORS.warm, sensor: "temperatureC:" + key, values: temps },
                 ]}
                 formatValue={(value) =>
                   value == null ? "–" : formatTemperature(value, temperatureUnit)
@@ -201,7 +238,7 @@ export function sensorWidgets({
                 windowMs={windowMs}
                 max={limit ?? Math.max(10, Math.ceil(peak * 1.2))}
                 series={[
-                  { label: "Power", color: COLORS.tertiary, values: watts },
+                  { label: "Power", color: COLORS.tertiary, sensor: "powerW:" + key, values: watts },
                 ]}
                 formatValue={(value) =>
                   value == null ? "–" : `${Math.round(value)} W`
@@ -300,7 +337,7 @@ export function SessionStrip({
         energy == null
           ? "–"
           : `${energy < 1 ? energy.toFixed(2) : energy.toFixed(1)} Wh`,
-      hint: "while Monitor was open",
+      hint: "in selected window",
     },
     {
       label: "Load average",

@@ -16,7 +16,6 @@ import {
   type GpuSample,
   type LiveCounters,
   type MonitorSample,
-  accumulateEnergy,
   appendSample,
   throughputAt,
 } from "./live-history";
@@ -30,7 +29,6 @@ interface LiveMonitorState {
   counters: LiveCounters | null;
   api: ApiMonitorResponse | null;
   failures: number;
-  energyWh: Record<string, number>;
 }
 
 // Module scope keeps history across page visits.
@@ -40,7 +38,6 @@ export const useLiveMonitorStore = create<LiveMonitorState>(() => ({
   counters: null,
   api: null,
   failures: 0,
-  energyWh: {},
 }));
 
 export function displayedGpu(
@@ -106,25 +103,40 @@ function settled<T>(result: PromiseSettledResult<T | null>): T | null {
   return result.status === "fulfilled" ? result.value : null;
 }
 
-async function poll(intervalMs: number): Promise<void> {
+async function poll(intervalMs: number, active: () => boolean, continuous: boolean): Promise<void> {
+  let measured = Date.now();
   const [systemResult, countersResult, apiResult] = await Promise.allSettled([
-    fetchSystemInfo({ force: true, gpuMaxAgeMs: intervalMs }),
+    fetchSystemInfo({ force: true, gpuMaxAgeMs: intervalMs }).then(info => {
+      measured = Date.now();
+      return info;
+    }),
     fetchCounters(),
     withTimeout(getApiMonitor(), REQUEST_TIMEOUT_MS),
   ]);
+  if (!active()) return;
   const system = settled(systemResult);
   const counters = settled(countersResult);
   const api = settled(apiResult);
   useLiveMonitorStore.setState((state) => {
-    if (!(system || counters || api)) {
-      return { failures: state.failures + 1 };
-    }
+    const previous = continuous ? state.samples.at(-1) : undefined;
     const rates = throughputAt(api, state.api);
     const memory = system?.memory;
+    // Keep the sensor clock anchored across replies. Network jitter must not
+    // change the duration between two hardware readings.
+    const stamp = system?.cpu?.sampled_at_ms;
+    const age = system?.cpu?.sample_age_ms ?? 0;
+    const reset = !previous || measured - previous.t > 15000 || !system;
+    const offset = stamp == null ? undefined :
+      (!reset && previous.cpuOffset != null ? previous.cpuOffset : measured - age - stamp);
     const sample: MonitorSample = {
-      t: Date.now(),
+      t: measured,
+      cpuTime: stamp != null && offset != null ? stamp + offset : measured - age,
+      cpuOffset: offset,
       cpu: system ? finite(system.cpu?.usage_percent) : null,
-      cpuTempC: finite(counters?.cpu.temperature_c),
+      breakBefore: reset,
+      cpuPowerW: finite(system?.cpu?.power_draw_w),
+      cpuTempC: finite(system?.cpu?.temperature_c === undefined
+        ? counters?.cpu.temperature_c : system.cpu.temperature_c),
       ramUsedGb:
         memory && memory.total_gb > 0
           ? Math.max(0, memory.total_gb - memory.available_gb)
@@ -141,13 +153,12 @@ async function poll(intervalMs: number): Promise<void> {
       samples: appendSample(
         state.samples,
         sample,
-        retainWindowMs(useMonitorWindowStore.getState().customMinutes),
+        retainWindowMs(useMonitorWindowStore.getState().customMinutes) + 15000,
       ),
-      energyWh: accumulateEnergy(state.energyWh, state.samples.at(-1), sample),
-      system: system ?? state.system,
-      counters: counters ?? state.counters,
+      system,
+      counters,
       api: api ?? state.api,
-      failures: 0,
+      failures: system || counters || api ? 0 : state.failures + 1,
     };
   });
 }
@@ -162,6 +173,8 @@ export function useLiveMonitorPolling(
     }
     let cancelled = false;
     let timer: number | null = null;
+    let continuous = false;
+    let generation = 0;
     let inFlight = false;
 
     const tick = () => {
@@ -170,16 +183,25 @@ export function useLiveMonitorPolling(
         return;
       }
       inFlight = true;
-      void poll(intervalMs).finally(() => {
+      const started = Date.now();
+      const token = generation;
+      const active = () => !cancelled && !document.hidden && token === generation;
+      void poll(intervalMs, active, continuous).finally(() => {
+        continuous = active();
         inFlight = false;
         if (!(cancelled || document.hidden)) {
-          timer = window.setTimeout(tick, intervalMs);
+          timer = window.setTimeout(tick, Math.max(100, intervalMs - (Date.now() - started)));
         }
       });
     };
 
     const onVisibility = () => {
-      if (document.hidden || inFlight || cancelled) {
+      if (document.hidden) {
+        generation++;
+        continuous = false;
+        return;
+      }
+      if (inFlight || cancelled) {
         return;
       }
       if (timer !== null) {

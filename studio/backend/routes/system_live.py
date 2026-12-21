@@ -216,7 +216,90 @@ def _linux_cpu_temperature(psutil: Any) -> Optional[float]:
     return None
 
 
+@functools.cache
+def _mapping_api():
+    import ctypes as c
+
+    dll = c.WinDLL("kernel32", use_last_error = True)
+    for name, result, args in (
+        ("OpenFileMappingW", c.c_void_p, [c.c_uint32, c.c_int, c.c_wchar_p]),
+        ("MapViewOfFile", c.c_void_p, [c.c_void_p, c.c_uint32, c.c_uint32, c.c_uint32, c.c_size_t]),
+        ("UnmapViewOfFile", c.c_int, [c.c_void_p]),
+        ("CloseHandle", c.c_int, [c.c_void_p]),
+    ):
+        fn = getattr(dll, name)
+        fn.restype, fn.argtypes = result, args
+    return dll
+
+
+def _read_cpu_map(version: int, size: int) -> Optional[bytes]:
+    import ctypes
+
+    api = _mapping_api()
+    read = 4  # FILE_MAP_READ. Never create a mapping in the consumer.
+    handle = api.OpenFileMappingW(read, False, rf"Local\UnslothLhmCpuV{version}")
+    if not handle:
+        return None
+    try:
+        addr = api.MapViewOfFile(handle, read, 0, 0, size)
+        if not addr:
+            raise OSError("Unreadable CPU mapping")
+        try:
+            stamp = ctypes.string_at(addr, 8)
+            data = ctypes.string_at(addr, size)
+            if stamp == data[:8] == ctypes.string_at(addr, 8):
+                return data
+            raise OSError("CPU update in progress")
+        finally:
+            api.UnmapViewOfFile(addr)
+    finally:
+        api.CloseHandle(handle)
+
+
+def _lhm_sample(with_age: bool = False):
+    import struct
+    try:
+        data = _read_cpu_map(4, 48)
+        if data is not None:
+            ms, temp, watts, count = struct.unpack("<qdd16xi4x", data)
+            stamp = ms / 1000
+        else:
+            data = _read_cpu_map(3, 32)
+            if data is None:
+                return None
+            stamp, temp, watts = struct.unpack("<qdd8x", data)
+            count = 1
+        age = time.time() - stamp
+        if not (0 <= age <= 8 and 1 <= count <= 256):
+            return None
+        values = (
+            round(temp, 1) if 0 < temp < 130 else None,
+            round(watts, 1) if 0 <= watts < 10000 * count else None,
+        )
+        return (*values, round(age * 1000), round(stamp * 1000)) if with_age else values
+    except (OSError, ValueError, struct.error):
+        return None
+
+
+def cpu_telemetry() -> dict:
+    if sys.platform == "win32":
+        temp, watts, age, sampled_at = _lhm_sample(True) or (None,) * 4
+        if age is not None:
+            return {
+                "temperature_c": temp,
+                "power_draw_w": watts,
+                "sample_age_ms": age,
+                "sampled_at_ms": sampled_at,
+            }
+    else:
+        temp, watts = _cached_cpu_temperature(), None
+    return {"temperature_c": temp, "power_draw_w": watts}
+
+
 def cpu_temperature_c() -> Optional[float]:
+    if sys.platform == "win32":
+        sample = _lhm_sample()
+        return sample[0] if sample else None
     try:
         if sys.platform == "darwin":
             from utils.hardware import apple
@@ -234,6 +317,8 @@ _temperature: Optional[tuple[float, Optional[float]]] = None
 
 def _cached_cpu_temperature() -> Optional[float]:
     global _temperature
+    if sys.platform == "win32":
+        return cpu_temperature_c()
     now = time.monotonic()
     if _temperature is None or now - _temperature[0] >= TEMPERATURE_TTL_S:
         _temperature = (now, cpu_temperature_c())
