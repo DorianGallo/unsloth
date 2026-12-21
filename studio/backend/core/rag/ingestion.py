@@ -646,9 +646,25 @@ def _run(
         is_pdf = stored_path.lower().endswith(".pdf")
         scanned_pages = {p.page_number for p in pages if p.needs_ocr}
         ocred: set[int] = set()
+        caption_on = config.CAPTION_IMAGES if caption is None else caption
+        ocr_on = config.OCR_SCANNED if ocr is None else ocr
+        limit = config.OCR_MAX_PAGES if ocr_on else 0
+        if is_pdf and 0 <= limit < len(scanned_pages):
+            uncovered = sorted(scanned_pages)[limit:]
+            if caption_on and captioner.vision_endpoint() is not None:
+                # pages_with_figures checks the limit after appending the first page.
+                uncovered = uncovered[max(1, config.CAPTION_MAX_PAGES) :]
+            if uncovered:
+                if ocr_on:
+                    _progress(conn, job_id, "ocr", 0.25)
+                if _abort_if_document_deleted(conn, job_id, document_id):
+                    return
+                if not job_leases.renew_owned(conn, job_leases.INGESTION, job_id):
+                    conn.rollback()
+                    raise job_leases.JobLeaseLost("Ingestion job lease was reclaimed")
+                raise pdf_ocr.unreadable_pages_error(uncovered)
         if is_pdf:
             pages, ocred = _ocr_scanned_pages(pages, stored_path, conn, job_id, ocr = ocr)
-        caption_on = config.CAPTION_IMAGES if caption is None else caption
         # Skip all figure work (PDF rasterization included) without a vision model.
         if caption_on and is_pdf and captioner.vision_endpoint() is not None:
             _progress(conn, job_id, "captioning", 0.4)
