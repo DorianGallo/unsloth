@@ -963,7 +963,9 @@ function pickOf(info: {
   };
 }
 
-export function useChatModelRuntime() {
+export function useChatModelRuntime(options?: { inlineLoadStatus?: boolean }) {
+  // Chat shows load progress in the composer. Other surfaces keep the progress toast.
+  const inlineLoadStatus = options?.inlineLoadStatus ?? false;
   const checkpoint = useChatRuntimeStore((state) => state.params.checkpoint);
   const models = useChatRuntimeStore((state) => state.models);
   const loras = useChatRuntimeStore((state) => state.loras);
@@ -1966,7 +1968,7 @@ export function useChatModelRuntime() {
       setModelsError(null);
       setLastModelLoadError(null);
       setFailedModelLoad(null);
-      setLoadToastDismissedState(false);
+      setLoadToastDismissedState(inlineLoadStatus);
       const loadInfo = {
         id: modelId,
         displayName,
@@ -2555,25 +2557,33 @@ export function useChatModelRuntime() {
                 ? validation.managed_engine_offer
                 : null;
             if (engineOffer) {
-              // Nothing loads until the dialog is answered; the toast must not say otherwise.
-              toast(null, {
-                id: toastId,
-                ...modelLoadToastOptions(
-                  renderLoadDescription(
-                    "Waiting for an engine…",
-                    `Choose how to run ${displayName}.`,
+              // Nothing loads until the dialog is answered; the status must not say otherwise.
+              if (loadToastDismissedRef.current) {
+                setLoadProgress({
+                  percent: null,
+                  label: `Choose how to run ${displayName}.`,
+                  phase: "starting",
+                });
+              } else {
+                toast(null, {
+                  id: toastId ?? undefined,
+                  ...modelLoadToastOptions(
+                    renderLoadDescription(
+                      "Waiting for an engine…",
+                      `Choose how to run ${displayName}.`,
+                    ),
                   ),
-                ),
-              });
+                });
+              }
               const engine = await confirmManagedEngineIfNeeded(
                 modelId,
                 engineOffer,
                 abortCtrl.signal,
               );
               if (abortCtrl.signal.aborted) throw new Error("Cancelled");
-              if (engine) {
+              if (engine && !loadToastDismissedRef.current) {
                 toast(null, {
-                  id: toastId,
+                  id: toastId ?? undefined,
                   ...modelLoadToastOptions(
                     renderLoadDescription("Starting model…", loadingDescription),
                   ),
@@ -2608,7 +2618,7 @@ export function useChatModelRuntime() {
                   ) {
                     pendingReplacementRollback = null;
                   }
-                  toast.dismiss(toastId);
+                  if (toastId != null) toast.dismiss(toastId);
                   resetLoadingUiForRun(loadRun);
                   abortCtrl.abort();
                   throw new Error("Cancelled");
@@ -3261,17 +3271,19 @@ export function useChatModelRuntime() {
             setLoadToastDismissedState(true);
           },
         });
-        const toastId = toast(
-          null,
-          modelLoadToastOptions(
-            renderLoadDescription(
-              toastTitle,
-              loadingDescription,
-              isCachedLoad ? null : 0,
-              isCachedLoad ? null : "Preparing download",
-            ),
-          ),
-        );
+        const toastId = loadToastDismissedRef.current
+          ? null
+          : toast(
+              null,
+              modelLoadToastOptions(
+                renderLoadDescription(
+                  toastTitle,
+                  loadingDescription,
+                  isCachedLoad ? null : 0,
+                  isCachedLoad ? null : "Preparing download",
+                ),
+              ),
+            );
         loadToastIdRef.current = toastId;
 
         let progressInterval: ReturnType<typeof setInterval> | null = null;
@@ -3416,7 +3428,7 @@ export function useChatModelRuntime() {
                 return;
               }
               toast(null, {
-                id: toastId,
+                id: toastId ?? undefined,
                 ...modelLoadToastOptions(
                   renderLoadDescription(
                     "Downloading model…",
@@ -3445,7 +3457,7 @@ export function useChatModelRuntime() {
                 });
               } else {
                 toast(null, {
-                  id: toastId,
+                  id: toastId ?? undefined,
                   ...modelLoadToastOptions(
                     renderLoadDescription(
                       "Downloading model…",
@@ -3472,7 +3484,7 @@ export function useChatModelRuntime() {
                 });
               } else {
                 toast(null, {
-                  id: toastId,
+                  id: toastId ?? undefined,
                   ...modelLoadToastOptions(
                     renderLoadDescription(
                       "Starting model…",
@@ -3512,7 +3524,7 @@ export function useChatModelRuntime() {
             return true;
           }
           toast(null, {
-            id: toastId,
+            id: toastId ?? undefined,
             ...modelLoadToastOptions(
               renderLoadDescription(
                 "Downloading model…",
@@ -3569,7 +3581,7 @@ export function useChatModelRuntime() {
               if (loadToastDismissedRef.current) {
                 setLoadProgress({ percent: 0, label, phase: "starting" });
               } else {
-                toast(null, { id: toastId, ...modelLoadToastOptions(renderLoadDescription("Starting model...", label)) });
+                toast(null, { id: toastId ?? undefined, ...modelLoadToastOptions(renderLoadDescription("Starting model...", label)) });
               }
               return;
             }
@@ -3579,7 +3591,7 @@ export function useChatModelRuntime() {
               if (loadToastDismissedRef.current) {
                 setLoadProgress({ percent: null, label, phase: "starting" });
               } else {
-                toast(null, { id: toastId, ...modelLoadToastOptions(renderLoadDescription("Starting model…", label)) });
+                toast(null, { id: toastId ?? undefined, ...modelLoadToastOptions(renderLoadDescription("Starting model…", label)) });
               }
               return;
             }
@@ -3605,7 +3617,7 @@ export function useChatModelRuntime() {
               return;
             }
             toast(null, {
-              id: toastId,
+              id: toastId ?? undefined,
               ...modelLoadToastOptions(
                 renderLoadDescription(
                   "Starting model…",
@@ -3698,7 +3710,7 @@ export function useChatModelRuntime() {
             });
           } else {
             showLoadedToast(loadedTitle, {
-              id: toastId,
+              id: toastId ?? undefined,
               description: loadedDescription,
               cancel: undefined,
               closeButton: true,
@@ -3737,7 +3749,7 @@ export function useChatModelRuntime() {
               }));
             } else {
               trackLoadFailureToast(toast.error(title, {
-                id: toastId,
+                id: toastId ?? undefined,
                 description,
                 action,
                 cancel: undefined,
@@ -3804,6 +3816,7 @@ export function useChatModelRuntime() {
     [
       cancelLoading,
       checkpoint,
+      inlineLoadStatus,
       loras,
       models,
       refresh,
